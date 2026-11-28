@@ -1,0 +1,13 @@
+/数据/
+/模型/onnx-*/
+__pycache__/
+*.py[cod]
+.idea/
+.vscode/
+.venv/
+*.pyz
+*.sqlite3*
+*.log
+*.pth
+*.pt
+*.ckpt

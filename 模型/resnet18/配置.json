@@ -1,0 +1,6 @@
+{
+  "name": "ResNet18 良品特征库",
+  "kind": "python",
+  "version": "1",
+  "threshold": 1.0
+}

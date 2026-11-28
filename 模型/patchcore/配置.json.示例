@@ -1,0 +1,8 @@
+{
+  "name": "PatchCore（Wide ResNet50）",
+  "kind": "python",
+  "version": "1",
+  "python": "D:/path/to/pytorch/python.exe",
+  "threshold": 1.65,
+  "project": "D:/path/to/patchcore"
+}

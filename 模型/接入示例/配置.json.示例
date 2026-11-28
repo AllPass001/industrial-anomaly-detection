@@ -1,0 +1,7 @@
+{
+  "name": "我的 TorchScript 模型",
+  "kind": "python",
+  "version": "1",
+  "python": "D:/path/to/pytorch/python.exe",
+  "threshold": 0.5
+}
