@@ -163,6 +163,20 @@ QScrollArea {
     background: transparent;
     border: none;
 }
+QTabWidget::pane {
+    border: none;
+}
+QTabBar::tab {
+    background: #e3eaee;
+    color: #456273;
+    padding: 6px 14px;
+    border-bottom: 2px solid transparent;
+}
+QTabBar::tab:selected {
+    background: #ffffff;
+    color: #09685f;
+    border-bottom-color: #08786e;
+}
 QWidget[objectName="rail"] {
     background: #edf2f6;
 }

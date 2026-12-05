@@ -1,14 +1,17 @@
 """Send workbench requests to the selected model process."""
 
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
 import subprocess
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from uuid import uuid4
 
 import numpy as np
 
@@ -24,10 +27,11 @@ class ModelInfo:
 
 
 class ModelSession:
-    def __init__(self, profile, data: Path, *, demo=False):
+    def __init__(self, profile, data: Path, *, demo=False, artifact=None):
         self.profile = profile
         self.data = data
         self.demo = demo
+        self.artifact = Path(artifact) if artifact else None
         self.process = None
         self.scratch = None
         self.messages = None
@@ -44,10 +48,12 @@ class ModelSession:
         log = self.data / "模型日志.txt"
         try:
             with log.open("ab") as errors:
+                args = [python, "-B", "-u", str(entry), "--model-worker", str(self.profile.folder),
+                        str(self.data), self.scratch.name, "demo" if self.demo else "normal"]
+                if self.artifact is not None:
+                    args.append(str(self.artifact))
                 self.process = subprocess.Popen(
-                    [python, "-B", "-u", str(entry), "--model-worker", str(self.profile.folder),
-                     str(self.data), self.scratch.name, "demo" if self.demo else "normal"],
-                    cwd=self.profile.folder, env=env,
+                    args, cwd=self.profile.project, env=env,
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
                     text=True, encoding="utf-8", errors="replace", bufsize=1,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -123,14 +129,63 @@ class ModelSession:
         self._ensure_started(stop)
         return ModelInfo(**self._request({"action": "info"}, stop))
 
-    def train(self, files, stop, progress):
+    @property
+    def runs(self):
+        return self.data / "训练结果" / self.profile.folder.name / self.profile.version
+
+    def output_path(self, run):
+        files = run / "文件"
+        return files if self.profile.api == 2 else files / self.profile.checkpoint
+
+    def saved_runs(self):
+        if not self.runs.is_dir():
+            return
+        for marker in sorted(self.runs.glob("*/训练.json"), reverse=True):
+            try:
+                metadata = json.loads(marker.read_text(encoding="utf-8"))
+                title = f"{metadata['time']} · {Path(metadata['dataset']).name}"
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            yield title, self.output_path(marker.parent)
+
+    @property
+    def result_label(self):
+        if self.artifact is None or self.demo:
+            return self.profile.label
+        if self.artifact.is_relative_to(self.runs):
+            source = self.artifact.relative_to(self.runs).parts[0]
+        else:
+            source = str(self.artifact)
+        return f"{self.profile.label} · {source}"
+
+    def train(self, dataset, stop, progress):
+        dataset = Path(dataset).resolve()
+        if not dataset.is_dir():
+            raise ValueError("训练数据集目录不存在。")
+        # Training gets its own process so the previous network need not occupy GPU memory.
+        self.close()
         scratch = self._ensure_started(stop)
-        sources = scratch / "training.json"
+        now = datetime.now()
+        run_id = f"{now:%Y%m%d_%H%M%S}_{uuid4().hex[:8]}"
+        run = (scratch if self.demo else self.runs) / run_id
+        (run / "文件").mkdir(parents=True)
+        output = self.output_path(run)
         try:
-            sources.write_text(json.dumps([str(path) for path in files]), encoding="utf-8")
-            return ModelInfo(**self._request({"action": "train"}, stop, progress))
-        finally:
-            sources.unlink(missing_ok=True)
+            info = ModelInfo(**self._request({"action": "train", "dataset": str(dataset),
+                                             "output": str(output)}, stop, progress))
+            if stop.is_set():
+                raise InterruptedError
+            metadata = {"time": now.isoformat(sep=" ", timespec="milliseconds"), "dataset": str(dataset),
+                        "model": self.profile.label}
+            marker = run / "训练.tmp"
+            marker.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            marker.replace(run / "训练.json")
+        except BaseException:
+            self.close()
+            shutil.rmtree(run, ignore_errors=True)
+            raise
+        self.artifact = output
+        return info
 
     def predict(self, image, threshold, stop):
         scratch = self._ensure_started(stop)
@@ -142,5 +197,4 @@ class ModelSession:
         finally:
             source.unlink(missing_ok=True)
             overlay.unlink(missing_ok=True)
-        score = output["score"]
-        return Result(heatmap, score, threshold, "NG" if score >= threshold else "OK", output["elapsed_ms"])
+        return Result(heatmap, output["score"], output["threshold"], output["verdict"], output["elapsed_ms"])

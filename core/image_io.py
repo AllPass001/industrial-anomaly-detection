@@ -47,7 +47,7 @@ def encode_image(image: np.ndarray, max_side: int = 1280) -> bytes:
 @dataclass
 class Result:
     heatmap: np.ndarray | None
-    score: float
-    threshold: float
+    score: float | None
+    threshold: float | None
     verdict: str
     elapsed_ms: float

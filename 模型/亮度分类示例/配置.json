@@ -1,0 +1,9 @@
+{
+  "name": "亮度分类（接入示例）",
+  "kind": "python",
+  "version": "1",
+  "api_version": 2,
+  "entry": "工作台接入.py",
+  "decision": "model",
+  "data_hint": "train/good 和至少一种缺陷类别，各拍一张以上"
+}

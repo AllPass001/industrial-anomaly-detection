@@ -11,6 +11,9 @@ from image_io import Result, encode_image
 
 METADATA = "id, detected_at, source, filename, verdict, score, threshold, elapsed_ms, run_id, model"
 
+def metric_text(value, digits=6, missing="—"):
+    return missing if value is None else format(value, f".{digits}g")
+
 
 class History:
     def __init__(self, target: Path):
@@ -18,25 +21,33 @@ class History:
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("BEGIN IMMEDIATE")
-            db.execute("""
+            schema = """
                 CREATE TABLE IF NOT EXISTS detections (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     detected_at TEXT NOT NULL,
                     source TEXT NOT NULL,
                     filename TEXT NOT NULL,
                     verdict TEXT NOT NULL CHECK (verdict IN ('OK', 'NG')),
-                    score REAL NOT NULL,
-                    threshold REAL NOT NULL,
+                    score REAL,
+                    threshold REAL,
                     elapsed_ms REAL NOT NULL,
                     run_id TEXT NOT NULL,
                     image BLOB NOT NULL,
                     heatmap BLOB NOT NULL,
                     model TEXT NOT NULL DEFAULT ''
                 )
-            """)
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(detections)")}
+            """
+            db.execute(schema)
+            columns = {row["name"]: row for row in db.execute("PRAGMA table_info(detections)")}
             if "model" not in columns:
                 db.execute("ALTER TABLE detections ADD COLUMN model TEXT NOT NULL DEFAULT ''")
+            if columns["score"]["notnull"] or columns["threshold"]["notnull"]:
+                # SQLite changes nullability by copying the table in one transaction.
+                db.execute("ALTER TABLE detections RENAME TO detections_v1")
+                db.execute(schema)
+                fields = METADATA + ", image, heatmap"
+                db.execute(f"INSERT INTO detections ({fields}) SELECT {fields} FROM detections_v1")
+                db.execute("DROP TABLE detections_v1")
 
     @contextmanager
     def _connect(self):
@@ -108,7 +119,7 @@ class History:
                 for row in reversed(rows):
                     writer.writerow([
                         row["id"], row["detected_at"], row["source"], csv_text(row["filename"]),
-                        row["verdict"], f'{row["score"]:.9g}', f'{row["threshold"]:.9g}',
+                        row["verdict"], metric_text(row["score"], 9, ""), metric_text(row["threshold"], 9, ""),
                         f'{row["elapsed_ms"]:.1f}', row["run_id"], csv_text(row["model"]),
                     ])
             temporary.replace(path)
